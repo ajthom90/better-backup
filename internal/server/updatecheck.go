@@ -241,7 +241,7 @@ func (s *Server) checkUpdate(ctx context.Context) updateFound {
 		found.Alerted = newer[0].Version
 		s.log.Info("a newer version of better-backup is out", "version", newer[0].Version, "running", Version)
 		if !set.NoAlert {
-			s.alert("Version "+newer[0].Version+" of better-backup is out", s.updateMail(newer))
+			s.alert(api.AlertInfo, "[better-backup] Version "+newer[0].Version+" of better-backup is out", s.updateMail(newer))
 		}
 	}
 	b, _ := json.Marshal(found)
