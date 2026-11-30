@@ -206,7 +206,10 @@ jobs:
     # version. Then the GitHub release, with everything attached.
     name: Build and publish
     needs: [plan, macos, msi]
-    runs-on: ubuntu-latest
+    # The Ubuntu that the recovery disc is built and tested on in CI: the
+    # disc takes its kernel from the system it is built on, and a newer
+    # Ubuntu packages the kernel differently.
+    runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
