@@ -15,6 +15,19 @@ RUN for arch in amd64 arm64; do CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -
     -ldflags "-s -w -X github.com/ajthom90/better-backup/internal/server.Version=$VERSION -X github.com/ajthom90/better-backup/internal/agent.Version=$VERSION" \
     -o /out/recovery/$arch/bb-agent ./cmd/bb-agent || exit 1; done
 
+# The programs of the image's own processor, in a folder named after it.
+#
+# This stage and "recovery" below can be handed in ready-made, which is
+# what the Docker workflow does: it builds the programs and the discs in
+# jobs of their own, next to the installers, and then runs
+#   docker buildx build --build-context programs=DIR --build-context recovery=DIR
+# where the first DIR holds amd64/ and arm64/ with bb-server, bb and
+# bb-agent, and the second recovery.iso and recovery-arm64.iso. Nothing
+# is compiled here then. A plain "docker build ." builds it all.
+FROM scratch AS programs
+ARG TARGETARCH
+COPY --from=build /out/bb-server /out/bb /out/bb-agent /$TARGETARCH/
+
 # The bare-metal recovery discs, which the server offers for download.
 # Both are put together by x64 tools, hence the fixed platform (and the
 # "check=skip" line at the top, which keeps the build from warning of it).
@@ -31,7 +44,8 @@ RUN apt-get update && python3 /build.py --agent /agents/amd64/bb-agent --out /re
 # The agent image, for backing up a container host: mount what to protect
 # and run as root. Build with: docker build --target agent .
 FROM gcr.io/distroless/static-debian12 AS agent
-COPY --from=build /out/bb-agent /usr/local/bin/
+ARG TARGETARCH
+COPY --from=programs /$TARGETARCH/bb-agent /usr/local/bin/
 ENV BB_AGENT_DIR=/var/lib/better-backup-agent
 VOLUME /var/lib/better-backup-agent
 ENTRYPOINT ["/usr/local/bin/bb-agent"]
@@ -39,7 +53,8 @@ CMD ["run"]
 
 # The server image (the default target).
 FROM gcr.io/distroless/static-debian12 AS server
-COPY --from=build /out/bb-server /out/bb /usr/local/bin/
+ARG TARGETARCH
+COPY --from=programs /$TARGETARCH/bb-server /$TARGETARCH/bb /usr/local/bin/
 COPY --from=recovery /recovery.iso /recovery-arm64.iso /usr/share/better-backup/
 # Agent installers for the web UI to hand out; see packaging/installers.
 COPY packaging/installers/ /usr/local/bin/installers/
