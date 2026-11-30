@@ -312,7 +312,7 @@ func (a *archiver) excluded(path string) bool {
 	}
 	base := filepath.Base(path)
 	for _, pat := range a.opts.Excludes {
-		if pat == path || strings.HasPrefix(path, strings.TrimRight(pat, `/\`)+string(filepath.Separator)) {
+		if under(path, pat) {
 			return true
 		}
 		if ok, _ := filepath.Match(pat, base); ok {
@@ -323,6 +323,17 @@ func (a *archiver) excluded(path string) bool {
 		}
 	}
 	return false
+}
+
+// under says whether path is pat or lies below it. Windows does not
+// tell upper case from lower in names, so neither does this there: a
+// folder left out as D:\Shares\Old is left out of a backup of d:\shares.
+func under(path, pat string) bool {
+	pat = strings.TrimRight(pat, `/\`)
+	if runtime.GOOS == "windows" {
+		path, pat = strings.ToLower(path), strings.ToLower(pat)
+	}
+	return path == pat || strings.HasPrefix(path, pat+string(filepath.Separator))
 }
 
 // node archives one file-system object. path is its real location; all
