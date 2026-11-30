@@ -159,9 +159,16 @@ func (s *Server) handleSaveProtection(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		note(r, "asked for weaker protection from %s: %s", p.At.Local().Format("2006-01-02 15:04"), describeProtection(want))
+		// The answer says what this request left waiting. Read after the
+		// alert is sent, a short wait can be over already and the answer
+		// would show the change as made.
+		st := s.protectionStatus()
+		defer func() { reply(w, http.StatusOK, st) }()
+		defer s.kickBackground()
 		s.securityAlert("The ransomware protection is going to be weakened",
 			fmt.Sprintf("%s, signed in from %s, asked for weaker protection of the backups on %s.\n\nNow:  %s\nFrom %s: %s\n\nIf this was not meant, cancel the change under “Ransomware protection” in the web UI before then, and change that user's password.",
 				who(r).name, remoteHost(r), serverName(), describeProtection(now), p.At.Local().Format("2006-01-02 15:04 MST"), describeProtection(want)))
+		return
 	}
 	s.kickBackground()
 	reply(w, http.StatusOK, s.protectionStatus())
