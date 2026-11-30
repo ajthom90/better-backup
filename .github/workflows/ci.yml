@@ -23,8 +23,8 @@ jobs:
         # elevated, so the ARM64 runner also takes real VSS snapshots.
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Processor
@@ -48,10 +48,10 @@ jobs:
       pull-requests: read
       issues: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: The entries are well formed
@@ -82,8 +82,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install the disc and emulator tools
@@ -100,7 +100,7 @@ jobs:
           # Let the emulator use hardware virtualization where the runner has it.
           sudo chmod 666 /dev/kvm || true
       - name: Keep the downloaded kernel packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: bin/recovery-cache
           key: recovery-packages-${{ hashFiles('packaging/recovery/build.py') }}
@@ -111,7 +111,7 @@ jobs:
         timeout-minutes: 15
         run: BB_RECOVERY_ISO="$PWD/bin/recovery.iso" go test -count=1 -v -timeout 14m -run TestRecoveryDisc ./internal/recovery/
       - name: Upload the recovery disc
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-recovery-iso
           path: bin/recovery.iso
@@ -124,8 +124,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install the disc and emulator tools
@@ -137,7 +137,7 @@ jobs:
             cpio file gdisk fdisk e2fsprogs qemu-system-arm qemu-efi-aarch64
           sudo chmod 666 /dev/kvm || true
       - name: Keep the downloaded kernel packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: bin/recovery-cache
           key: recovery-packages-arm64-${{ hashFiles('packaging/recovery/build.py') }}
@@ -148,7 +148,7 @@ jobs:
         timeout-minutes: 40
         run: BB_RECOVERY_ISO_ARM64="$PWD/bin/recovery-arm64.iso" go test -count=1 -v -timeout 38m -run TestRecoveryDiscARM64 ./internal/recovery/
       - name: Upload the recovery disc
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-recovery-arm64-iso
           path: bin/recovery-arm64.iso
@@ -158,8 +158,8 @@ jobs:
     name: ZFS
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Create a ZFS pool
@@ -187,8 +187,8 @@ jobs:
     name: KVM (libvirt, Proxmox)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install QEMU and libvirt
@@ -217,8 +217,8 @@ jobs:
     name: Windows installers (build)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build two versions
@@ -230,13 +230,13 @@ jobs:
           ./packaging/windows/build.ps1 -Version 0.0.1-edge.1 -Arch amd64,arm64
           ./packaging/windows/build.ps1 -Version 0.0.1-edge.${{ github.run_number }} -Arch amd64,arm64
       - name: Upload the installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-windows-installers
           path: dist/*_0.0.1-edge.${{ github.run_number }}_windows_*.msi
           retention-days: 30
       - name: Hand both versions to the tests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-installers-for-tests
           path: dist/*.msi
@@ -256,8 +256,8 @@ jobs:
           - { os: windows-latest, arch: amd64 }
           - { os: windows-11-arm, arch: arm64 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: windows-installers-for-tests
           path: dist
@@ -266,7 +266,7 @@ jobs:
         run: ./packaging/windows/test.ps1 -Dir dist -Old 0.0.1-edge.1 -New 0.0.1-edge.${{ github.run_number }} -Arch ${{ matrix.arch }} -BothAgents
       - name: Upload the installer logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: installer-logs-${{ matrix.arch }}
           path: dist/*.log
@@ -276,8 +276,8 @@ jobs:
     name: Lint, cross-compile, Docker
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Check formatting
@@ -299,25 +299,25 @@ jobs:
             CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -ldflags "$flags" -o "dist/${target%/*}-${target#*/}/" ./cmd/bb ./cmd/bb-agent ./cmd/bb-server
           done
       - name: Upload Windows binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-windows-amd64
           path: dist/windows-amd64/
           retention-days: 30
       - name: Upload Linux binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-linux-amd64
           path: dist/linux-amd64/
           retention-days: 30
       - name: Upload Windows ARM64 binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-windows-arm64
           path: dist/windows-arm64/
           retention-days: 30
       - name: Upload Linux ARM64 binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-linux-arm64
           path: dist/linux-arm64/
@@ -342,10 +342,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The recovery disc inside the server image is put together by
       # x64 tools, which an ARM64 machine runs through an emulator.
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
         with:
           platforms: amd64
       - name: Build the Docker images
@@ -379,10 +379,10 @@ jobs:
           - { os: ubuntu-latest, arch: amd64 }
           - { os: ubuntu-24.04-arm, arch: arm64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Check the scripts
@@ -392,7 +392,7 @@ jobs:
         # Numbered as a build from main is, so that the packages are
         # tried with such a version: 0.1.1-edge.12.
         run: echo "BB_SNAPSHOT_VERSION=$(go run ./internal/tools/release version)" >> "$GITHUB_ENV"
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"
           args: release --snapshot --clean --skip=publish
@@ -428,7 +428,7 @@ jobs:
           go vet -tags desktop,production,webkit2_41 ./cmd/bb-agent-ui/
       - name: Upload the packages
         if: matrix.arch == 'amd64' # one run builds the packages of both
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-linux-packages
           path: |
@@ -450,8 +450,8 @@ jobs:
           - { os: macos-latest, arch: arm64 }
           - { os: macos-15-intel, arch: amd64 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Build the package
@@ -471,14 +471,14 @@ jobs:
         run: packaging/test/server-macos.sh "$(ls dist/better-backup-server_*.pkg)"
       - name: Upload the package
         if: matrix.arch == 'arm64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: better-backup-macos-package
           path: dist/*.pkg
           retention-days: 30
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-screenshots-${{ matrix.arch }}
           path: shots/
