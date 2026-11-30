@@ -5,11 +5,17 @@ compressed, encrypted backups on any disk you give it, and agents for Windows,
 macOS and Linux. It is meant to replace a backup appliance without the
 appliance's capacity ceiling.
 
-**Status: Phase 2 in progress.** File backup and restore work end to end on
-all three operating systems, and Windows backups read from VSS snapshots.
-Newer parts, such as restoring a system state or Active Directory in place,
-have had little testing on real machines; the sections below say which. Do not make this your only
-backup until it has run beside your current one for a while.
+**Status: release candidates for 0.1.0.** File backup and restore work end to
+end on all three operating systems, there are installers for each, and
+everything is managed from the web UI. Several of the larger parts (restoring
+a system state or Active Directory in place, Proxmox VE, VMware, Microsoft
+365, change tracking on Hyper-V) have only met test machines or stand-ins so
+far; the sections below say which. Do not make this your only backup until it
+has run beside your current one for a while.
+
+Once the server is installed, nothing needs a command line: agents are added,
+schedules made, files restored and the server itself set up in the browser.
+The `bb` command line does the same things, for scripts.
 
 ## What works today
 
@@ -66,8 +72,17 @@ backup until it has run beside your current one for a while.
 - **Restore browser**: pick a machine and a day and walk its files as the
   backups had them, with the items that were since removed, every version of
   a file, and several items restored at once.
-- **Email alerts** when a backup, restore or repository check fails, and when
-  a scheduled backup is missed, for example because a machine is switched off.
+- **Alerts** when a backup, restore or repository check fails, and when a
+  scheduled backup is missed, for example because a machine is switched off:
+  by email, to a webhook (Slack, Microsoft Teams, Discord, Mattermost) and as
+  push notifications through ntfy. A summary of all backups can be sent
+  every day or every week.
+- **Virtual machines** on Hyper-V, KVM (libvirt) and Proxmox VE, backed up
+  while they run by the agent on the host, and on VMware vSphere over the
+  network. A machine is restored as a new one, and on Hyper-V and KVM also
+  over the original. Each hypervisor's section says how far it is tested.
+- **Users and roles** (administrator, operator, viewer) and an activity log
+  of who did what.
 - **Encryption at rest** (AES-256-GCM) and zstd compression.
 - **Repository maintenance**: garbage collection, and a full verify that reads
   and checks every stored chunk.
@@ -78,10 +93,19 @@ backup until it has run beside your current one for a while.
   week, a retention lock, backups that look encrypted are noticed and the
   older ones kept, and the offsite copy can be locked with S3 Object Lock.
   See [Ransomware protection](#ransomware-protection).
-- **Disaster recovery**: `bb-server restore` reads a repository directly and
-  needs only the repository folder and its key.
+- **Disaster recovery**: a new server takes over a lost one's backups,
+  users, agents and schedules from the offsite copy or the repository disk,
+  in the browser, with only the repository key. `bb-server restore` also
+  reads a repository directly, without a server.
+- **Installers for every system**: `.msi` for Windows, `.pkg` for macOS
+  (signed and notarized), `.deb` and `.rpm` for Linux, for the server and
+  the agent. The server hands the agent installers out itself, under "Add an
+  agent".
 - **Runs in Docker or natively** as a systemd unit, launchd daemon or Windows
-  service. One static binary each for server, agent and CLI.
+  service, and as an app on TrueNAS SCALE. One static binary each for
+  server, agent and CLI.
+- **Releases with notes**: the server says when a newer version is out and
+  what is new in it; see [Versions and updates](#versions-and-updates).
 - **x64 and ARM64** on every system; see [Processors](#processors).
 
 ## Processors
@@ -139,7 +163,9 @@ docker run -d --name better-backup -p 8443:8443 \
 
 Images are published to GitHub's registry. `:latest` is the newest release,
 `:1.4.2` one release exactly and `:1.4` that line with its fixes; `:edge` is
-the newest commit on `main`. Until the first release exists, use `:edge`. The
+the newest commit on `main`. A release candidate has only its own tag, such
+as `:0.1.0-rc.1`, so until 0.1.0 is out there is no `:latest`: use a release
+candidate's tag or `:edge`. The
 agent image is `ghcr.io/ajthom90/better-backup-agent`. See
 [Versions and updates](#versions-and-updates).
 
@@ -175,11 +201,21 @@ On a Mac, open `better-backup-server_VERSION_darwin_universal.pkg` from the
 the server as a background service that starts with the Mac, carries the
 agent installer for other Macs, and opens the server's web page when it is
 done; the folder for the backups and the port are then chosen under
-"Settings". Until the installer is signed, macOS will not open it by
+"Settings". The installers of a release are signed and notarized and open
+like any other; one you built yourself is not, and macOS will not open it by
 double-click: allow it under System Settings, Privacy & Security, "Open
 Anyway". Remove it with `sudo bb-server-uninstall`, which keeps the backups.
 
-Or natively (Linux, macOS, Windows), from a release archive:
+On Linux, install the server's package from the
+[releases](https://github.com/ajthom90/better-backup/releases). It sets the
+server up as a systemd service and starts it:
+
+```sh
+sudo apt install ./better-backup-server_VERSION_linux_amd64.deb   # or: sudo dnf install ./...rpm
+                                                                  # on ARM64: ..._linux_arm64.deb
+```
+
+Or from a release archive, on any of the three systems:
 
 ```sh
 sudo bb-server service install --tls-name backup.example.com
@@ -394,7 +430,7 @@ whether there is a newer installer for its system, and if so:
    program is put back and started, the failure shows in the web UI and goes
    out as an alert, and the server offers that version again a day later.
 
-"Agent updates", above the list of agents, shows each agent's version and
+"Agent updates", on the Sources page, shows each agent's version and
 how its update went, turns updating off for the whole server or for one
 agent, and has "Update now" (`bb agent update AGENT`). What an agent does is
 in `update/update.log` in its state folder.
@@ -457,8 +493,8 @@ certificate, because the server uses its own private certificate authority.
 **One policy, several machines.** Tick every machine a policy is for. Each
 is backed up on its own, on the same schedule and rules, with the same
 folders or with its own (the schedule's page has a list for each machine), and keeps
-its own snapshots: "keep 14 daily" is 14 for each machine, and Health has a
-line for each. A folder one of them does not have is skipped there with a
+its own snapshots: "keep 14 daily" is 14 for each machine, and the Overview
+has a line for each. A folder one of them does not have is skipped there with a
 warning. Microsoft 365 and VMware policies take a single machine, since they
 are read over the network. From the command line: `--agent pc1,pc2`.
 
@@ -468,7 +504,7 @@ buttons beside volumes, disks and virtual machines list what the machine
 has. The machine must be connected and run an agent at least as new as the
 server; the boxes can always be typed in instead.
 
-**Find a file.** The box above the list of snapshots finds files and folders
+**Find a file.** The box at the top of the Restore page finds files and folders
 by name in every snapshot: part of the name, or a pattern such as `*.xlsx`.
 Each match is shown as the newest snapshot that holds it has it, with how
 many snapshots hold it, so a file that was deleted last week is found in the
@@ -490,7 +526,7 @@ button to build it again. A search for only two letters cannot use the index
 of names and reads all of them, which takes a few seconds with millions of
 files.
 
-**Download in the browser.** In Browse, and in the search results, an
+**Download in the browser.** On the Restore page, and in the search results, an
 operator or administrator can download a file as it is, or a folder as a zip
 file, straight to their own computer, without an agent. The data comes from
 the server, so nothing on the backed-up machine is touched. Each download is
@@ -699,9 +735,8 @@ has not yet run on a real host, and a mistake in it would mean backups that
 silently hold old data, so run with `check` for a while and switch to `on`
 only if no such warning appears.
 
-Known gaps: a machine cannot yet be restored over the original, and
-pass-through disks, shared disks, virtual TPMs and other device settings are
-not carried over.
+Known gaps: pass-through disks, shared disks, virtual TPMs and other device
+settings are not carried over.
 
 ### KVM virtual machines (libvirt)
 
@@ -750,8 +785,8 @@ disks on block devices (LVM, for which the scratch file goes to
 real workloads writing during a backup.
 
 Known gaps: network disks (Ceph RBD, iSCSI), pass-through and shared disks
-are skipped with a warning, the contents of an emulated TPM are not backed
-up, and a machine cannot yet be restored over the original.
+are skipped with a warning, and the contents of an emulated TPM are not
+backed up.
 
 ### Proxmox VE virtual machines
 
@@ -879,7 +914,7 @@ Register the app once, in the Microsoft Entra admin center
    years at most. When it runs out, backups fail and say so: create a new
    one and paste it over the old.
 
-In the web UI choose **Microsoft 365** at the top, **Add a tenant**, and
+In the web UI choose **Microsoft 365** in the menu, **Add a tenant**, and
 fill in the three values. **Test the connection** signs in and counts the
 users. The same steps are shown there.
 
@@ -1089,7 +1124,7 @@ Things to know:
 
 ### Health, alerts and reports
 
-The top of the web UI answers "is everything protected?": a verdict, a list
+The Overview page of the web UI answers "is everything protected?": a verdict, a list
 of what needs attention (a failed or overdue backup, a machine without a
 policy, a nearly full disk, a failing or missing offsite copy, a repository
 key nobody has downloaded), and for every policy its state, last good
@@ -1104,21 +1139,21 @@ The server reads and checks all stored data every 30 days, and warns when
 less than 10% of the repository's disk is free. Change both under
 "Settings".
 
-Under "Alerts and reports" you can also have a summary of all backups
+Under "Alerts and summaries" you can also have a summary of all backups
 emailed every day or every Monday, and give a webhook address (Slack,
 Microsoft Teams, Discord, Mattermost) that receives every alert and summary,
 with or without email.
 
 Alerts and summaries can also arrive as push notifications through
 [ntfy](https://ntfy.sh/), on the public service or on an ntfy server of your
-own. Under "Alerts and reports", give the server, a topic, and if the server
+own. Under "Alerts and summaries", give the server, a topic, and if the server
 asks for a sign-in an access token or a user name and password. Each kind of
 alert (security, failures, warnings, summaries) has its own priority and
 tags, so a failed backup can sound on a phone that is set to do not disturb
 while the daily summary arrives quietly. "Save and send a test notification" shows what a
 failed backup's notification looks like.
 
-Set email up under "Alerts and reports" in the web UI, or from the command line:
+Set email up under "Alerts and summaries" in the web UI, or from the command line:
 
 ```sh
 export BB_SMTP_PASSWORD='...'    # only if the mail server needs a sign-in
@@ -1277,14 +1312,21 @@ bb-server fetch --repo /mnt/new-disk/repo \
   snapshots. If a snapshot cannot be made, the backup reads the live files,
   skips the ones in use, and finishes with warnings.
 - VSS backups are "copy" backups: application logs (SQL Server, Exchange) are
-  not truncated. Application-aware backup comes in Phase 6.
-- Not yet preserved: NTFS audit entries (SACLs) and EFS encryption, Unix extended attributes and ACLs, hard links (each link is
-  restored as its own file). Windows keeps most system files as hard links
+  not truncated. Application-aware backup of SQL Server and Exchange is not
+  built yet.
+- Not yet preserved: NTFS audit entries (SACLs) and EFS encryption, and hard
+  links (each link is restored as its own file). Windows keeps most system files as hard links
   into its component store, so a system state restored in place uses more
   disk space than before.
 - Microsoft 365 backup has only met a stand-in for Microsoft Graph, and
   restores into a folder only. See the Microsoft 365 section for what it
   leaves out.
+- The Windows installers are not code-signed yet, so Windows and antivirus
+  programs warn about them; see
+  [Unsigned installers and antivirus](#unsigned-installers-and-antivirus).
+  The macOS installers are signed and notarized.
+- The desktop app for the agent is installed on Windows and macOS. On Linux
+  the agent is set up with `bb-agent setup` or `bb-agent enroll`.
 - The repository itself lives on a local disk or mounted share; S3 is for the
   offsite copy. The copy holds what the repository holds, so a snapshot
   forgotten here is also removed there at the next run, unless the copy is
@@ -1296,14 +1338,22 @@ bb-server fetch --repo /mnt/new-disk/repo \
 
 ## Roadmap
 
-| Phase | Scope |
+Built, and described above: file, volume and whole-machine backup, system
+state and Active Directory, virtual machines on four hypervisors, Microsoft
+365 mail and OneDrive, bare-metal recovery, the offsite copy, ransomware
+protection, users and roles, reports and graphs, installers for every system
+and agents that update themselves.
+
+Not built yet:
+
+| Area | To do |
 | --- | --- |
-| 1. Foundation (this release) | Server, file agent, dedup store, restore in place, Docker and native services |
-| 2. Windows VSS (done) | VSS snapshots, NTFS owners, permissions and alternate data streams, policies in the web UI, email alerts |
-| 3. Hyper-V and images (in progress) | Done: volume and virtual disk images, VM backup from checkpoints and restore as a copy, change tracking for VM backups (untested on a real host). To do: VM restore in place |
-| 4. System state and AD (in progress) | Done: system state backup through VSS writers, including the AD database and SYSVOL on a domain controller. restore over the running system with the registry, non-authoritative and authoritative Active Directory restore in DSRM (little tested on real machines) |
-| 5. Scale and offsite (in progress) | Done: offsite copy to S3-compatible storage or a second disk. Done also: KVM virtual machines through libvirt, Proxmox VE virtual machines (untested on a real node), VMware vSphere virtual machines over the network (untested on a real host, full reads only). Done also: users with roles, an activity log, and recovering a lost server in the browser. Done also: health report, summaries, webhooks, cancelling jobs, scheduled checks. Done also: ransomware protection (delayed deletion, retention lock, detection, locked offsite copy). To do: VMware Changed Block Tracking, Postgres option, two-factor sign-in |
-| 6. Full recovery (in progress) | Done: whole-machine backup, bare-metal recovery disc, restore as a new Hyper-V machine. To do: driver injection for different hardware, SQL Server and Exchange writers, object-level AD restore |
+| Applications | SQL Server and Exchange backup through their VSS writers, with log truncation |
+| Microsoft 365 | Restoring straight into a mailbox or OneDrive; calendars, contacts, SharePoint and Teams |
+| Virtual machines | VMware Changed Block Tracking; restore over the original on Proxmox VE and VMware |
+| Recovery | Driver injection for different hardware; object-level Active Directory restore |
+| Windows | Code-signed installers |
+| Server | Two-factor sign-in, a PostgreSQL option, a bandwidth limit for the offsite copy |
 
 See [docs/architecture.md](docs/architecture.md) for the design and the
 storage format.

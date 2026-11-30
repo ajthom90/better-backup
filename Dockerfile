@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# check=skip=FromPlatformFlagConstDisallowed
 FROM --platform=$BUILDPLATFORM golang:1.26 AS build
 ARG TARGETOS TARGETARCH VERSION=dev
 WORKDIR /src
@@ -28,7 +29,8 @@ ARG TARGETARCH
 COPY --from=build /out/bb-server /out/bb /out/bb-agent /$TARGETARCH/
 
 # The bare-metal recovery discs, which the server offers for download.
-# Both are put together by x64 tools.
+# Both are put together by x64 tools, hence the fixed platform (and the
+# "check=skip" line at the top, which keeps the build from warning of it).
 FROM --platform=linux/amd64 ubuntu:24.04 AS recovery
 ARG VERSION=dev
 RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates file cpio xorriso mtools \
