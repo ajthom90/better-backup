@@ -229,7 +229,12 @@ type Schedule struct {
 
 // Sources say what to back up on a machine.
 type Sources struct {
-	Paths         []string `json:"paths,omitempty"`
+	Paths []string `json:"paths,omitempty"`
+	// LeaveOut are folders and files below Paths that are not backed
+	// up on this machine, by their full path. The tree of tick boxes in
+	// the web UI writes them when something inside a ticked folder is
+	// unticked. Policy.Excludes are patterns for every machine.
+	LeaveOut      []string `json:"leave_out,omitempty"`
 	Volumes       []string `json:"volumes,omitempty"`
 	VMs           []string `json:"vms,omitempty"`
 	SystemState   bool     `json:"system_state,omitempty"`
@@ -273,6 +278,8 @@ type Policy struct {
 	NextRun  *time.Time `json:"next_run,omitempty"`
 	Paths    []string   `json:"paths"`
 	Excludes []string   `json:"excludes,omitempty"`
+	// LeaveOut is Sources.LeaveOut for the machines not in PerMachine.
+	LeaveOut []string `json:"leave_out,omitempty"`
 	// Volumes are backed up as block-level images: drive letters such as
 	// "C:" on Windows, or block devices such as /dev/vg0/data elsewhere.
 	Volumes []string `json:"volumes,omitempty"`
@@ -1261,7 +1268,7 @@ func (p *Policy) SourcesFor(agentID string) Sources {
 	if s := p.PerMachine[agentID]; s != nil {
 		return *s
 	}
-	return Sources{Paths: p.Paths, Volumes: p.Volumes, VMs: p.VMs, SystemState: p.SystemState, BareMetal: p.BareMetal, MachineDisks: p.MachineDisks, TrueNASConfig: p.TrueNASConfig}
+	return Sources{Paths: p.Paths, LeaveOut: p.LeaveOut, Volumes: p.Volumes, VMs: p.VMs, SystemState: p.SystemState, BareMetal: p.BareMetal, MachineDisks: p.MachineDisks, TrueNASConfig: p.TrueNASConfig}
 }
 
 // IsOff says whether the backups of one machine are switched off.

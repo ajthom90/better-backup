@@ -162,6 +162,29 @@ pre { white-space:pre-wrap; word-break:break-all; background:var(--bg); padding:
 .machine .acts { margin-top:10px; }
 .code { font:600 18px ui-monospace,Consolas,monospace; letter-spacing:1px; }
 .steps { margin:8px 0; padding-left:20px; } .steps li { margin:4px 0; }
+/* Trees: the folders of a machine to tick, and the folders of its backups to open. */
+.trow { display:flex; align-items:center; gap:6px; min-height:34px; padding:2px 10px 2px calc(6px + var(--d,0) * 22px); font-size:15px; }
+.trow:hover { background:var(--bg); }
+.trow .tw { flex:none; width:26px; height:26px; padding:0; border:0; background:none; color:var(--muted); font-size:15px; line-height:1; border-radius:4px; text-align:center; }
+.trow button.tw:hover { background:var(--tint); color:var(--ink); }
+.trow label { display:flex !important; align-items:center; gap:8px; flex:1; min-width:0; margin:0 !important; font-weight:400 !important; font-size:15px !important; cursor:pointer; }
+.trow .nm { flex:1; min-width:0; overflow-wrap:anywhere; }
+.trow button.nm { border:0; background:none; text-align:left; white-space:normal; padding:4px 6px; font-size:15px; color:var(--ink); }
+.trow.top .nm { font-weight:600; }
+.trow[aria-selected=true] { background:var(--tint); box-shadow:inset 3px 0 var(--accent); } .trow[aria-selected=true] button.nm { font-weight:600; background:none; }
+.trow .sub { flex:none; }
+.tnote { padding:4px 10px 6px calc(40px + var(--d,0) * 22px); color:var(--muted); font-size:13px; }
+.picktree { border:1px solid var(--line); border-radius:6px; max-height:420px; overflow:auto; padding:4px 0; }
+.browser { display:grid; grid-template-columns:minmax(190px,260px) minmax(0,1fr); }
+.browser td.day { white-space:normal; min-width:104px; } .browser th, .browser td { padding-left:10px; padding-right:10px; } .browser th:first-child, .browser td:first-child { padding-left:16px; } .browser td.wrap { min-width:150px; }
+.browser > .side { border-right:1px solid var(--line); max-height:74vh; overflow:auto; padding:6px 0; }
+.browser > .main { min-width:0; }
+.browser .here { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); }
+.browser .here h2 { font-size:16px; margin:0; flex:1 1 200px; overflow-wrap:anywhere; }
+.browser .here .crumbs { margin:0; flex:1 1 100%; }
+th button.sort { border:0; background:none; padding:0; font:inherit; color:inherit; font-weight:600; }
+th button.sort:hover { color:var(--ink); background:none; }
+@media (max-width:760px) { .browser { grid-template-columns:1fr; } .browser > .side { border-right:0; border-bottom:1px solid var(--line); max-height:34vh; } }
 .picklist { border:1px solid var(--line); border-radius:6px; max-height:240px; overflow:auto; padding:4px 10px 8px; margin-top:8px; font-size:14px; }
 details { margin-top:12px; font-size:14px; } summary { cursor:pointer; color:var(--accent); } summary.sechead { display:list-item; list-style-position:inside; }
 .warnbox { color:var(--warn); margin:8px 0; }
@@ -408,10 +431,11 @@ function ago(t) {
 // What a policy backs up on one machine, and when.
 const machinesOf = p => p.agent_ids && p.agent_ids.length ? p.agent_ids : [p.agent_id];
 function srcOf(p, id) {
-  return (p.per_machine && p.per_machine[id]) || { paths: p.paths, volumes: p.volumes, vms: p.vms, system_state: p.system_state, bare_metal: p.bare_metal, machine_disks: p.machine_disks, truenas_config: p.truenas_config };
+  return (p.per_machine && p.per_machine[id]) || { paths: p.paths, leave_out: p.leave_out, volumes: p.volumes, vms: p.vms, system_state: p.system_state, bare_metal: p.bare_metal, machine_disks: p.machine_disks, truenas_config: p.truenas_config };
 }
 function srcSays(s) {
   const out = (s.paths || []).slice();
+  if ((s.leave_out || []).length && out.length) out[out.length - 1] += " (leaving out " + plural(s.leave_out.length, "item", "items") + ")";
   (s.volumes || []).forEach(v => out.push(v + " (image)"));
   (s.vms || []).forEach(v => out.push(v === "*" ? "all virtual machines" : v + " (virtual machine)"));
   if (s.system_state) out.push("system state");
@@ -582,7 +606,7 @@ function keeps(r) {
 }
 const lines = v => v.split("\n").map(x => x.trim()).filter(Boolean);
 
-// picker makes a button that asks the chosen machine what it has (its folders, volumes, disks or virtual machines)
+// picker makes a button that asks the chosen machine what it has (its volumes, disks or virtual machines)
 // and a list to tick from, which fills the field. Typing in the field still works: the list is a help, not the only way.
 function picker(id, label, agent, field, kind, extra) {
   const box = el("div", { id: id + "Pick", className: "picklist", hidden: true });
@@ -597,23 +621,15 @@ function picker(id, label, agent, field, kind, extra) {
       const res = await call("POST", "/api/v1/agents/" + agent.value + "/browse", Object.assign({ kind, path: path || "" }, extra ? extra() : {}));
       if (res.error) throw new Error(res.error);
       const rows = [];
-      const tick = (value, text, open) => {
+      const tick = (value, text) => {
         const t = el("input", { type: "checkbox", checked: get().includes(value) });
         t.onchange = () => put(value, t.checked);
-        return el("label", { className: "check" }, t, open ? el("button", { className: "link", type: "button", textContent: text, title: "Open this folder", onclick: ev => { ev.preventDefault(); show(value); } }) : text);
+        return el("label", { className: "check" }, t, text);
       };
-      if (kind === "folders") {
-        const head = el("div", { className: "crumbs" });
-        if (res.up != null) head.append(el("button", { type: "button", textContent: "↑ Up", onclick: () => show(res.up) }));
-        head.append(el("strong", { textContent: res.path || "This machine" }));
-        rows.push(head);
-        if (res.path) rows.push(tick(res.path, "All of this folder"));
-      }
       if (kind === "vms") rows.push(tick("*", "Every machine on the host, including ones added later"));
-      for (const e of res.entries) rows.push(tick(e.value, e.name + (kind === "folders" && e.dir ? "" : (e.size ? " · " + size(e.size) : "")) + (e.detail ? " · " + e.detail : ""), kind === "folders" && e.dir));
-      if (!res.entries.length) rows.push(say(kind === "folders" ? "This folder is empty." : "Nothing was found."));
-      if (res.truncated) rows.push(say("There is more here than can be shown. Type the path of what is missing."));
-      if (kind === "folders") rows.push(say("Tick what to back up. Click a folder's name to look inside it."));
+      for (const e of res.entries) rows.push(tick(e.value, e.name + (e.size ? " · " + size(e.size) : "") + (e.detail ? " · " + e.detail : "")));
+      if (!res.entries.length) rows.push(say("Nothing was found."));
+      if (res.truncated) rows.push(say("There is more here than can be shown. Type the name of what is missing."));
       box.replaceChildren(...rows);
     } catch (e) { const m = e.message.charAt(0).toUpperCase() + e.message.slice(1).replace(/\.$/, ""); box.replaceChildren(say(m + "." + (/type the/i.test(m) ? "" : " You can still type it in the box above."))); }
   };
@@ -621,6 +637,96 @@ function picker(id, label, agent, field, kind, extra) {
   open.onclick = () => { if (box.hidden) show(""); else box.hidden = true; };
   agent.addEventListener("change", () => { box.hidden = true; });
   return el("div", null, open, box);
+}
+// sourceTree is the tree of a machine's drives, folders and files, each with a tick box, for choosing what a schedule
+// backs up there. A tick takes everything below it, later additions too. Unticking something inside a ticked folder
+// leaves just that out, and the folder's own box then shows a dash. The tree only reads and writes two text fields,
+// the paths and what is left out of them, so typing a path still works and the machine need not be connected.
+function sourceTree(a, paths, out, changed) {
+  const win = a.os === "windows", sep = win ? "\\" : "/";
+  const key = p => { const k = p.replace(/[\\/]+$/, ""); return win ? k.toLowerCase() : k; };
+  const under = (p, top) => { const x = key(p), y = key(top); return x === y || x.startsWith(y + sep); };
+  const box = el("div", { className: "picktree", id: "tree-" + a.id, role: "tree", ariaLabel: "Folders and files of " + a.name });
+  const says = el("div", { className: "hint", id: "treeSays-" + a.id });
+  let roots = null, failed = "";
+  const state = path => {
+    const i = lines(paths.value), e = lines(out.value);
+    const on = i.some(x => under(path, x)) && !e.some(x => under(path, x));
+    const some = on ? e.some(x => under(x, path)) : i.some(x => under(x, path) && !e.some(y => under(x, y)));
+    return some ? "some" : on ? "all" : "none";
+  };
+  const set = (n, on) => {
+    const i = lines(paths.value).filter(x => !under(x, n.path));
+    let e = lines(out.value).filter(x => !under(x, n.path));
+    if (on) {
+      // Something above was left out. Leave out what is beside this instead, level by level, so that only this comes back.
+      const above = e.filter(x => under(n.path, x)).sort((x, y) => key(x).length - key(y).length)[0];
+      if (above !== undefined) {
+        e = e.filter(x => !under(n.path, x));
+        if (i.some(x => under(above, x))) for (let m = n; m && key(m.path) !== key(above); m = m.parent)
+          for (const s of (m.parent ? m.parent.kids : roots) || []) if (s !== m) e.push(s.path);
+      }
+      if (!i.some(x => under(n.path, x))) i.push(n.path);
+    } else if (i.some(x => under(n.path, x))) e.push(n.path);
+    paths.value = i.join("\n"); out.value = [...new Set(e)].join("\n");
+    changed(); paint();
+  };
+  const nodes = (entries, parent) => entries.map(e => ({ path: e.value, name: e.name, dir: !!e.dir, size: e.size, detail: e.detail, parent, kids: null, open: false }));
+  const ask = async path => { const r = await call("POST", "/api/v1/agents/" + a.id + "/browse", { kind: "folders", path }); if (r.error) throw new Error(r.error); return r; };
+  const open = async n => {
+    n.open = !n.open;
+    if (n.open && !n.kids && !n.busy) {
+      n.busy = true; n.note = ""; draw();
+      try { const r = await ask(n.path); n.kids = nodes(r.entries, n); n.note = r.truncated ? "There is more here than can be shown. Type the path of what is missing below." : n.kids.length ? "" : "Empty."; }
+      catch (e) { n.note = "Could not be read: " + e.message; }
+      n.busy = false;
+    }
+    draw();
+  };
+  const rows = [];
+  const draw = () => {
+    rows.length = 0;
+    const kids = [];
+    const walk = (list, d) => { for (const n of list) {
+      const tick = el("input", { type: "checkbox" });
+      tick.onchange = () => set(n, state(n.path) !== "all");
+      const tw = n.dir ? el("button", { type: "button", className: "tw", textContent: n.open ? "▾" : "▸", ariaLabel: (n.open ? "Close " : "Open ") + n.name, ariaExpanded: String(n.open), onclick: () => open(n) }) : el("span", { className: "tw" });
+      const row = el("div", { className: "trow", role: "treeitem", ariaLevel: String(d + 1) }, tw,
+        el("label", null, tick, el("span", { className: "nm", textContent: n.name })),
+        el("span", { className: "sub", textContent: [n.dir ? "" : size(n.size || 0), n.detail || ""].filter(Boolean).join(" · ") }));
+      row.style.setProperty("--d", d);
+      row.onkeydown = ev => { if (n.dir && (ev.key === "ArrowRight" && !n.open || ev.key === "ArrowLeft" && n.open)) { ev.preventDefault(); open(n).then(() => { const b = rows.find(r => r.n === n); if (b) b.tw.focus(); }); } };
+      kids.push(row); rows.push({ n, tick, tw });
+      if (n.open) {
+        if (n.kids) walk(n.kids, d + 1);
+        if (n.busy || n.note) { const t = el("div", { className: "tnote", textContent: n.busy ? "Asking " + a.name + "…" : n.note }); t.style.setProperty("--d", d); kids.push(t); }
+      }
+    } };
+    if (roots) walk(roots, 0);
+    if (!roots) kids.push(el("div", { className: "tnote", textContent: failed || "Asking " + a.name + " for its folders…" }));
+    box.replaceChildren(...kids);
+    paint();
+  };
+  const paint = () => {
+    for (const r of rows) { const st = state(r.n.path); r.tick.checked = st === "all"; r.tick.indeterminate = st === "some"; r.tick.ariaLabel = r.n.name + (st === "some" ? ", partly backed up" : ""); }
+    const i = lines(paths.value).length, e = lines(out.value).length;
+    says.textContent = !i ? "Nothing is ticked yet. Tick a drive or folder to back up everything in it." : plural(i, "item is", "items are") + " ticked" + (e ? ", with " + plural(e, "item", "items") + " inside left out" : "") + ". A dash in a box means only part of it is backed up.";
+  };
+  let asked = false;
+  const load = async () => {
+    if (asked) return;
+    asked = true; failed = ""; draw();
+    try {
+      const r = await ask("");
+      // Windows answers with its drives. Elsewhere there is one top, the root folder, shown open.
+      if (r.path) { const top = { path: r.path, name: r.path, dir: true, parent: null, open: true, kids: null }; top.kids = nodes(r.entries, top); roots = [top]; }
+      else roots = nodes(r.entries, null);
+    } catch (e) { asked = false; failed = a.name + " could not be asked: " + e.message.replace(/\.$/, "") + ". Type the paths below instead."; }
+    draw();
+  };
+  paths.addEventListener("input", paint); out.addEventListener("input", paint);
+  paint();
+  return { el: box, says, load, paint, failed: () => !!failed };
 }
 // m365Summary says in a few words what a policy takes from Microsoft 365.
 function m365Summary(m) {
@@ -656,18 +762,20 @@ function policyPage(root, arg) {
     const area = (key, rows, ph) => el("textarea", { id: key + "-" + a.id, rows, value: (s[key] || []).join("\n"), placeholder: ph, spellcheck: false });
     n.paths = area("paths", 3, a.os === "windows" ? "One folder or file per line, for example D:\\Shares" : "One folder or file per line, for example /home");
     n.volumes = area("volumes", 2, a.os === "windows" ? "One per line, for example C:" : "One per line, for example /dev/vg0/data");
+    n.out = area("leave_out", 2, a.os === "windows" ? "One per line, for example D:\\Shares\\Scratch" : "One per line, for example /home/shared/scratch");
     n.vms = area("vms", 2, "One name per line, or * for every machine on the host");
     n.sys = el("input", { type: "checkbox", id: "sys-" + a.id, checked: !!s.system_state });
     n.bare = el("input", { type: "checkbox", id: "bare-" + a.id, checked: !!s.bare_metal });
     n.disks = el("input", { id: "disks-" + a.id, value: (s.machine_disks || []).join(", "), placeholder: "Leave empty for the disk the system starts from" });
     n.nas = el("input", { type: "checkbox", id: "nas-" + a.id, checked: !!s.truenas_config });
     n.get = () => { const o = {}; const put = (k, v) => { if (Array.isArray(v) ? v.length : v) o[k] = v; };
-      put("paths", lines(n.paths.value)); put("volumes", lines(n.volumes.value)); put("vms", lines(n.vms.value)); put("system_state", n.sys.checked); put("bare_metal", n.bare.checked);
+      put("paths", lines(n.paths.value)); if (o.paths) put("leave_out", lines(n.out.value)); put("volumes", lines(n.volumes.value)); put("vms", lines(n.vms.value)); put("system_state", n.sys.checked); put("bare_metal", n.bare.checked);
       if (n.bare.checked) put("machine_disks", n.disks.value.split(",").map(x => x.trim()).filter(Boolean)); put("truenas_config", n.nas.checked); return o; };
-    n.set = o => { n.paths.value = (o.paths || []).join("\n"); n.volumes.value = (o.volumes || []).join("\n"); n.vms.value = (o.vms || []).join("\n"); n.sys.checked = !!o.system_state && a.os === "windows"; n.bare.checked = !!o.bare_metal && a.os !== "darwin"; n.disks.value = (o.machine_disks || []).join(", "); n.nas.checked = !!o.truenas_config && a.os === "linux"; say(); };
+    n.set = o => { n.paths.value = (o.paths || []).join("\n"); n.out.value = (o.leave_out || []).join("\n"); n.tree.paint(); n.volumes.value = (o.volumes || []).join("\n"); n.vms.value = (o.vms || []).join("\n"); n.sys.checked = !!o.system_state && a.os === "windows"; n.bare.checked = !!o.bare_metal && a.os !== "darwin"; n.disks.value = (o.machine_disks || []).join(", "); n.nas.checked = !!o.truenas_config && a.os === "linux"; say(); };
     // The Browse buttons ask this machine.
     const ask = { value: a.id, selectedOptions: [{ textContent: a.name }], addEventListener() {} };
     const says = el("span", { className: "sub" });
+    n.tree = sourceTree(a, n.paths, n.out, () => say());
     const say = () => { const l = srcSays(n.get()); says.textContent = !n.on.checked ? "Not in this schedule" : l.length ? l.join(", ") : "Nothing chosen yet"; };
     const win = a.os === "windows", linux = a.os === "linux";
     const copy = el("select", { ariaLabel: "Copy what is chosen on another machine", style: "width:auto" });
@@ -675,7 +783,9 @@ function policyPage(root, arg) {
     n.copies = () => { const others = nodes.filter(x => x !== n && x.on.checked); copy.replaceChildren(el("option", { value: "", textContent: "Copy from another machine…" }), ...others.map(x => el("option", { value: x.a.id, textContent: x.a.name }))); copy.hidden = !others.length; };
     const body = el("div", { className: "node-body", hidden: true },
       el("div", { className: "field", style: "margin-top:10px" }, copy),
-      field("Folders and files", n.paths), picker("paths-" + a.id, "Browse " + a.name + "…", ask, n.paths, "folders"),
+      el("div", { className: "field" }, el("div", { style: "font-weight:600;font-size:14px;margin-bottom:4px", textContent: "Folders and files" }), n.tree.el, n.tree.says,
+        n.typed = el("details", { id: "typed-" + a.id, open: !a.online }, el("summary", { textContent: "Type a path instead" }), el("div", { style: "margin-top:12px" }),
+          field("Back up, one folder or file per line", n.paths), field("Leave out of those, one per line", n.out, "The full path of a folder or file inside what is backed up."))),
       win ? check(n.sys, "System state", "The registry, boot and system files, and on a domain controller Active Directory and SYSVOL.") : "",
       win || linux ? check(n.bare, "The whole machine, for bare-metal recovery", "The layout of the system disk and an image of every partition on it, so the machine can be rebuilt on blank hardware or brought up as a virtual machine.") : "",
       win || linux ? el("div", { hidden: !n.bare.checked, id: "diskbox-" + a.id }, field("More disks for the whole-machine backup (optional)", n.disks, win ? "Disk numbers, such as 0, 1." : "Devices, such as /dev/sda, /dev/sdb."), picker("disks-" + a.id, "Choose from the machine's disks…", ask, n.disks, "disks")) : "",
@@ -687,7 +797,7 @@ function policyPage(root, arg) {
         picker("vms-" + a.id, "Choose from the host's virtual machines…", ask, n.vms, "vms", () => ({ hypervisor: hypervisor.value, vmware_server: hypervisor.value === "vmware" ? vmwareServer.value : "" })),
         linux ? el("div", { style: "height:8px" }) : "", linux ? check(n.nas, "TrueNAS: the system configuration", "Every setting of the TrueNAS system and the secret seed that unlocks the passwords saved in it.") : ""));
     const toggle = el("button", { type: "button", textContent: "Change", ariaExpanded: "false" });
-    const open = on => { body.hidden = !on; toggle.textContent = on ? "Done" : "Change"; toggle.ariaExpanded = String(on); toggle.hidden = !n.on.checked; };
+    const open = on => { if (on) n.tree.load().then(() => { if (n.tree.failed()) n.typed.open = true; }); body.hidden = !on; toggle.textContent = on ? "Done" : "Change"; toggle.ariaExpanded = String(on); toggle.hidden = !n.on.checked; };
     toggle.onclick = () => open(body.hidden);
     n.on.onchange = () => { open(n.on.checked); say(); nodes.forEach(x => x.copies()); };
     n.bare.onchange = () => { const b = body.querySelector("#diskbox-" + CSS.escape(a.id)); if (b) b.hidden = !n.bare.checked; say(); };
@@ -2177,56 +2287,134 @@ $("activity").onclick = () => activityDialog().catch(e => notice("Something went
 
 
 // Restore: one machine as its backups had it on a day, across all its schedules.
-const rb = { tab: "browse", agent: "", at: "", path: "", trail: [], removed: false, picked: new Map(), os: "" };
+const rb = { tab: "browse", agent: "", at: "", trail: [], removed: false, picked: new Map(), os: "", filter: "", sort: "name", desc: false };
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const dayOf = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const snapOf = id => snapList.find(x => x.id === id);
+const opens = e => e.type === "dir" || e.type === "vm" || e.type === "machine";
 pages.restore = {
   async enter(root) {
     const tabs = tabBar([["browse", "Browse by date"], ["snapshots", "Every snapshot"]], rb.tab, t => { rb.tab = t; show().catch(oops); });
     const find = el("input", { id: "searchBox", type: "search", placeholder: "Part of a name, or *.xlsx", ariaLabel: "Find a file by name in every backup" });
     const form = el("form", { id: "searchForm", className: "inline", onsubmit: ev => { ev.preventDefault(); const q = find.value.trim(); if (q) searchDialog(q).catch(oops); } }, find, el("button", { textContent: "Find a file" }));
     find.style.width = "min(300px, 60vw)";
-    root.append(head("Restore", "Pick a machine and a day to see its files as the backups had them, or find a file by name.", form), tabs, el("div", { id: "restoreBody" }));
+    root.append(head("Restore", "Open a machine and its folders to see the files as the backups had them on a day, or find a file by name.", form), tabs, el("div", { id: "restoreBody" }));
     const body = root.querySelector("#restoreBody");
     if (rb.tab === "snapshots") return this.snapshots(body);
     const backed = agentList.filter(a => snapList.some(s => s.agent_id === a.id));
     if (!backed.length) { body.append(el("section", null, el("div", { className: "empty" }, el("b", { textContent: "No backups yet." }), "Once a backup has run, its files show here."))); return; }
-    if (!backed.some(a => a.id === rb.agent)) { rb.agent = backed[0].id; rb.path = ""; rb.trail = []; }
-    const machine = el("select", { id: "rbMachine" }, ...backed.map(a => el("option", { value: a.id, textContent: a.name })));
-    machine.value = rb.agent;
-    machine.onchange = () => { rb.agent = machine.value; rb.path = ""; rb.trail = []; rb.picked.clear(); list(); };
+    if (!backed.some(a => a.id === rb.agent)) { rb.agent = backed[0].id; rb.trail = []; rb.picked.clear(); }
+
+    // The tree on the left: every machine that has backups, and under each the folders its backups hold.
+    // A node's listing is asked for once, and serves both the tree (its folders) and the list on the right.
+    const mk = (agent, path, name, parent, snap) => ({ agent, path, name, parent, snap, kids: null, open: false, list: null });
+    let roots = [], cur = null, turn = 0;
+    const fetchList = async n => {
+      const l = await call("GET", "/api/v1/browse?agent_id=" + n.agent + (rb.at ? "&at=" + rb.at : "") + "&path=" + encodeURIComponent(n.path) + (rb.removed ? "&removed=1" : ""));
+      const old = n.kids || [];
+      n.list = l;
+      n.kids = l.entries.filter(opens).map(e => { const full = joinPath({ os: l.os }, n.path, e.name); const k = old.find(x => x.path === full) || mk(n.agent, full, e.name, n, e.snapshot_id); k.snap = e.snapshot_id; k.removed = e.removed; return k; });
+    };
+    const side = el("div", { className: "side", id: "rbTree", role: "tree", ariaLabel: "Machines and folders" }), here = el("div", { className: "here" }), out = el("div", { id: "rbList" });
     const at = el("input", { type: "date", id: "rbDate", value: rb.at || today(), max: today() });
-    at.onchange = () => { rb.at = at.value === today() ? "" : at.value; rb.picked.clear(); list(); };
+    const back = el("button", { id: "rbToday", textContent: "Back to today", hidden: !rb.at, onclick: () => setDay("") });
     const removed = el("input", { type: "checkbox", id: "rbRemoved", checked: rb.removed });
-    removed.onchange = () => { rb.removed = removed.checked; list(); };
-    const many = el("button", { id: "rbRestore", className: "primary need-operator", textContent: "Restore the ticked items", disabled: true, onclick: () => restoreMany() });
-    const crumbs = el("div", { className: "crumbs", style: "margin:0;padding:10px 16px;border-bottom:1px solid var(--line)" }), out = el("div", { id: "rbList" });
-    body.append(el("section", null, el("div", { className: "bar" }, labeled("Machine", machine), labeled("As it was on", at),
-      el("label", { className: "check" }, removed, "Show removed items"), el("div", { className: "end" }, many)), crumbs, out));
-    const open = (path, trail) => { rb.path = path; rb.trail = trail; rb.picked.clear(); list(); };
-    const list = async () => {
-      many.disabled = !rb.picked.size;
-      many.textContent = rb.picked.size ? "Restore " + plural(rb.picked.size, "ticked item", "ticked items") : "Restore the ticked items";
-      let l;
-      try { l = await call("GET", "/api/v1/browse?agent_id=" + rb.agent + (rb.at ? "&at=" + rb.at : "") + "&path=" + encodeURIComponent(rb.path) + (rb.removed ? "&removed=1" : "")); }
-      catch (e) { if (rb.path) { open("", []); return; } out.replaceChildren(el("div", { className: "empty", textContent: e.message })); return; }
-      rb.os = l.os;
-      crumbs.replaceChildren(el("button", { textContent: agentNames[rb.agent] || "Machine", onclick: () => open("", []) }));
-      rb.trail.forEach((t, i) => crumbs.append("›", el("button", { textContent: t.label, onclick: () => open(t.path, rb.trail.slice(0, i + 1)) })));
-      const rows = l.entries.map(e => {
-        const s = snapOf(e.snapshot_id), full = joinPath({ os: l.os }, rb.path, e.name), folder = e.type === "dir" || e.type === "vm" || e.type === "machine";
-        const tick = el("input", { type: "checkbox", checked: rb.picked.has(full), ariaLabel: "Tick " + e.name, disabled: !s });
-        tick.onchange = () => { if (tick.checked) rb.picked.set(full, e.snapshot_id); else rb.picked.delete(full); many.disabled = !rb.picked.size; many.textContent = rb.picked.size ? "Restore " + plural(rb.picked.size, "ticked item", "ticked items") : "Restore the ticked items"; };
-        const nameCell = el("div", { style: "white-space:normal;overflow-wrap:anywhere;min-width:180px" }, folder ? el("button", { className: "link", textContent: e.name, onclick: () => open(full, rb.trail.concat({ label: e.name, path: full })) }) : e.name,
-          e.removed ? el("span", { className: "pill off", style: "margin-left:8px", textContent: "Removed" }) : "", el("div", { className: "sub", textContent: kinds[e.type] || e.type }));
-        return [tick, nameCell, folder ? "" : size(e.size), when(e.mtime), el("div", null, when(e.snapshot_time), e.removed ? el("div", { className: "sub", textContent: "the last backup that had it" }) : ""),
-          !s ? "" : el("div", { className: "acts" }, button("Versions", async () => versionsDialog(full, e.name)), downloadButton(s, full, folder), can("operator") ? button("Restore", async () => restoreDialog(s, full)) : "")];
-      });
-      out.replaceChildren(grid(["", "Name", "#Size", "Changed", "Backed up", ""], rows,
-        rb.path ? "This folder is empty." : "No backup of this machine is that old. Pick a later day."),
+    const filter = el("input", { type: "search", id: "rbFilter", value: rb.filter, placeholder: "Part of a name" });
+    const many = el("button", { id: "rbRestore", className: "primary need-operator", onclick: () => restoreMany() });
+    const clear = el("button", { id: "rbClear", textContent: "Untick all", onclick: () => { rb.picked.clear(); drawList(); } });
+    body.append(el("section", null, el("div", { className: "bar" }, labeled("As it was on", at), back, el("label", { className: "check" }, removed, "Show removed items"),
+      labeled("Show only names with", filter), el("div", { className: "end" }, clear, many)), el("div", { className: "browser" }, side, el("div", { className: "main" }, here, out))));
+    const counts = () => { many.disabled = !rb.picked.size; clear.hidden = !rb.picked.size; many.textContent = rb.picked.size ? "Restore " + plural(rb.picked.size, "ticked item", "ticked items") : "Restore the ticked items"; };
+
+    const drawTree = () => {
+      const kids = [];
+      const walk = (list, d) => { for (const n of list) {
+        const leaf = n.kids && !n.kids.length;
+        const tw = leaf ? el("span", { className: "tw" }) : el("button", { className: "tw", textContent: n.open ? "▾" : "▸", ariaLabel: (n.open ? "Close " : "Open ") + n.name, ariaExpanded: String(n.open), onclick: () => toggle(n).catch(oops) });
+        const row = el("div", { className: "trow" + (d ? "" : " top"), role: "treeitem", ariaLevel: String(d + 1), ariaSelected: String(n === cur) }, tw,
+          el("button", { className: "nm", textContent: n.name, onclick: () => select(n).catch(oops) }), n.removed ? el("span", { className: "sub", textContent: "removed" }) : "");
+        row.style.setProperty("--d", d);
+        kids.push(row);
+        if (n.open && n.kids) walk(n.kids, d + 1);
+      } };
+      walk(roots, 0);
+      side.replaceChildren(...kids);
+      const on = side.querySelector("[aria-selected=true]");
+      if (on && on.scrollIntoView && (on.offsetTop < side.scrollTop || on.offsetTop > side.scrollTop + side.clientHeight - 40)) side.scrollTop = Math.max(0, on.offsetTop - 60);
+    };
+    const toggle = async n => { n.open = !n.open; if (n.open && !n.kids) { try { await fetchList(n); } catch (e) { n.kids = []; } } drawTree(); };
+    // select shows a node's contents on the right, and opens it in the tree.
+    const select = async n => {
+      const mine = ++turn;
+      if (n.agent !== rb.agent) rb.picked.clear();
+      cur = n; rb.agent = n.agent; n.open = true;
+      rb.trail = []; for (let m = n; m.parent; m = m.parent) rb.trail.unshift({ name: m.name, path: m.path });
+      drawTree();
+      try { await fetchList(n); } catch (e) { if (mine !== turn) return; if (n.parent) return select(n.parent); n.list = { entries: [], os: "", failed: e.message }; n.kids = []; }
+      if (mine !== turn) return;
+      rb.os = n.list.os || rb.os;
+      drawTree(); drawList();
+    };
+    const sortBy = { name: e => e.name.toLowerCase(), size: e => opens(e) ? -1 : e.size, mtime: e => e.mtime, snapshot_time: e => e.snapshot_time };
+    const drawList = () => {
+      counts();
+      const n = cur, l = n.list, s = n.snap && snapOf(n.snap);
+      const crumbs = el("div", { className: "crumbs" });
+      const chain = []; for (let m = n; m; m = m.parent) chain.unshift(m);
+      chain.forEach((m, i) => { if (i) crumbs.append("›"); crumbs.append(i === chain.length - 1 ? el("span", { textContent: m.name, style: "padding:2px 4px" }) : el("button", { textContent: m.name, onclick: () => select(m).catch(oops) })); });
+      here.replaceChildren(el("h2", { id: "rbHere", textContent: n.name }),
+        n.parent && s ? el("div", { className: "acts" }, button("Versions", async () => versionsDialog(n.path, n.name)), downloadButton(s, n.path, true), can("operator") ? button("Restore this folder", async () => restoreDialog(s, n.path)) : "") : "", crumbs);
+      const f = rb.filter.trim().toLowerCase();
+      const key = sortBy[rb.sort], dir = rb.desc ? -1 : 1;
+      const shown = l.entries.filter(e => !f || e.name.toLowerCase().includes(f)).sort((x, y) => (opens(y) - opens(x)) || (key(x) < key(y) ? -dir : key(x) > key(y) ? dir : 0));
+      if (!shown.length) {
+        const first = snapList.filter(x => x.agent_id === n.agent).reduce((m, x) => !m || x.time < m ? x.time : m, "");
+        const early = !n.parent && !l.entries.length && first && dayOf(first) > (rb.at || today());
+        out.replaceChildren(el("div", { className: "empty" }, l.failed ? l.failed : f && l.entries.length ? "Nothing here has “" + rb.filter.trim() + "” in its name." : early ? el("span", null, el("b", { textContent: "No backup of " + n.name + " is that old." }), "Its first backup is from " + when(first) + ". ", el("button", { className: "link", id: "rbFirst", textContent: "Show it as it was then", onclick: () => setDay(dayOf(first)) })) : n.parent ? "This folder is empty." : "The backups of this machine hold nothing on that day."),
+          l.more ? el("div", { className: "empty", textContent: "Older backups than the last 40 were not read for removed items. Pick an earlier day to look further back." }) : "");
+        return;
+      }
+      const pickable = shown.filter(e => snapOf(e.snapshot_id));
+      const full = e => joinPath({ os: l.os }, n.path, e.name);
+      const all = el("input", { type: "checkbox", id: "rbAll", ariaLabel: "Tick everything shown", disabled: !pickable.length, checked: pickable.length > 0 && pickable.every(e => rb.picked.has(full(e))) });
+      all.indeterminate = !all.checked && pickable.some(e => rb.picked.has(full(e)));
+      all.onchange = () => { for (const e of pickable) { if (all.checked) rb.picked.set(full(e), e.snapshot_id); else rb.picked.delete(full(e)); } drawList(); };
+      const th = (id, label, num) => { const on = rb.sort === id; const h = el("th", { scope: "col", className: num ? "num" : "", ariaSort: on ? (rb.desc ? "descending" : "ascending") : "none" },
+        el("button", { className: "sort", textContent: label + (on ? (rb.desc ? " ↓" : " ↑") : ""), title: "Sort by this", onclick: () => { rb.desc = on ? !rb.desc : false; rb.sort = id; drawList(); } })); return h; };
+      const tb = el("tbody");
+      for (const e of shown) {
+        const sn = snapOf(e.snapshot_id), p = full(e), folder = opens(e);
+        const tick = el("input", { type: "checkbox", checked: rb.picked.has(p), ariaLabel: "Tick " + e.name, disabled: !sn });
+        tick.onchange = () => { if (tick.checked) rb.picked.set(p, e.snapshot_id); else rb.picked.delete(p); drawList(); };
+        const kid = folder && n.kids.find(k => k.path === p);
+        tb.append(el("tr", null, el("td", null, tick),
+          el("td", { className: "wrap" }, kid ? el("button", { className: "link", textContent: e.name, onclick: () => select(kid).catch(oops) }) : e.name,
+            e.removed ? el("span", { className: "pill off", style: "margin-left:8px", textContent: "Removed" }) : "", el("div", { className: "sub", textContent: kinds[e.type] || e.type })),
+          el("td", { className: "num", textContent: folder ? "" : size(e.size) }), el("td", { className: "day", textContent: when(e.mtime) }),
+          el("td", { className: "day" }, when(e.snapshot_time), e.removed ? el("div", { className: "sub", textContent: "the last backup that had it" }) : ""),
+          el("td", null, !sn ? "" : el("div", { className: "acts" }, button("Versions", async () => versionsDialog(p, e.name)), downloadButton(sn, p, folder), can("operator") ? button("Restore", async () => restoreDialog(sn, p)) : ""))));
+      }
+      out.replaceChildren(el("div", { className: "scroll" }, el("table", null, el("thead", null, el("tr", null, el("th", null, all), th("name", "Name"), th("size", "Size", true), th("mtime", "Changed"), th("snapshot_time", "Backed up"), el("th"))), tb)),
+        shown.length < l.entries.length ? el("div", { className: "empty", textContent: shown.length + " of " + l.entries.length + " items are shown." }) : "",
         l.more ? el("div", { className: "empty", textContent: "Older backups than the last 40 were not read for removed items. Pick an earlier day to look further back." }) : "");
     };
-    await list();
+    // start builds the tree again, as when the day changes, and walks back down to the folder that was open.
+    const start = async () => {
+      roots = backed.map(a => mk(a.id, "", a.name, null, ""));
+      let n = roots.find(r => r.agent === rb.agent);
+      for (const t of rb.trail.slice()) {
+        try { await fetchList(n); } catch (e) { break; }
+        const k = n.kids.find(x => x.path === t.path);
+        if (!k) break;
+        n.open = true; n = k;
+      }
+      await select(n);
+    };
+    const setDay = day => { rb.at = day === today() ? "" : day; at.value = rb.at || today(); back.hidden = !rb.at; rb.picked.clear(); start().catch(oops); };
+    at.onchange = () => { if (at.value) setDay(at.value); };
+    removed.onchange = () => { rb.removed = removed.checked; start().catch(oops); };
+    filter.oninput = () => { rb.filter = filter.value; drawList(); };
+    await start();
   },
   snapshots(body) {
     const { prot, suspect } = shared;

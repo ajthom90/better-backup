@@ -291,7 +291,10 @@ func (s *Server) enqueueBackup(p *api.Policy, agentID string) (*api.Job, error) 
 		return nil, nil
 	}
 	src := p.SourcesFor(agentID)
-	j := &api.Job{Type: api.JobBackup, AgentID: agentID, PolicyID: p.ID, Backup: &api.BackupSpec{Paths: src.Paths, Excludes: p.Excludes, Volumes: src.Volumes, VMs: src.VMs, Hypervisor: p.Hypervisor, VMwareServer: p.VMwareServer, VMTracking: p.VMTracking, VMScratchDir: p.VMScratchDir, SystemState: src.SystemState, TrueNASConfig: src.TrueNASConfig, BareMetal: src.BareMetal, MachineDisks: src.MachineDisks, NoSnapshot: p.NoSnapshot, M365: p.M365}}
+	// What is left out on this machine comes after the patterns that
+	// hold for every machine.
+	excludes := append(append([]string{}, p.Excludes...), src.LeaveOut...)
+	j := &api.Job{Type: api.JobBackup, AgentID: agentID, PolicyID: p.ID, Backup: &api.BackupSpec{Paths: src.Paths, Excludes: excludes, Volumes: src.Volumes, VMs: src.VMs, Hypervisor: p.Hypervisor, VMwareServer: p.VMwareServer, VMTracking: p.VMTracking, VMScratchDir: p.VMScratchDir, SystemState: src.SystemState, TrueNASConfig: src.TrueNASConfig, BareMetal: src.BareMetal, MachineDisks: src.MachineDisks, NoSnapshot: p.NoSnapshot, M365: p.M365}}
 	return j, s.enqueue(j)
 }
 
