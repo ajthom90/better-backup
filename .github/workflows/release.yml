@@ -152,6 +152,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # The build cache of the Docker workflow's job of this name.
+          cache-dependency-path: |
+            go.sum
+            packaging/macos/build.sh
+            packaging/macos/build-server.sh
       - name: Set up signing
         env:
           MACOS_APP_CERT_P12: ${{ secrets.MACOS_APP_CERT_P12 }}
@@ -187,6 +192,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            packaging/windows/build.ps1
       - name: Build
         shell: pwsh
         env:
@@ -200,20 +208,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  release:
-    # Archives and .deb/.rpm packages for every platform, the recovery
-    # discs and the images, which carry the agent installers of this
-    # version. Then the GitHub release, with everything attached.
-    name: Build and publish
-    needs: [plan, macos, msi]
-    # The Ubuntu that the recovery disc is built and tested on in CI: the
-    # disc takes its kernel from the system it is built on, and a newer
-    # Ubuntu packages the kernel differently.
+  test:
+    name: Test
+    needs: plan
     runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -count=1 ./...
+
+  packages:
+    # Archives and .deb/.rpm packages for every platform, and the Linux
+    # programs themselves, which the images are made of.
+    name: Archives and Linux packages
+    needs: plan
+    runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      TAG: ${{ needs.plan.outputs.tag }}
-      PUBLISH: ${{ needs.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -222,53 +237,133 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Test
-        run: go test -count=1 ./...
-      - name: Build the archives and packages
-        uses: goreleaser/goreleaser-action@v7
+          cache-dependency-path: |
+            go.sum
+            .goreleaser.yaml
+      - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"
-          # The release itself is published below, when everything is
-          # there. A dry run has no tag to build from, so it builds a
-          # snapshot numbered as the release would be.
+          # The release itself is published by the last job, when
+          # everything is there. A dry run has no tag to build from, so
+          # it builds a snapshot numbered as the release would be.
           args: release --clean --skip=publish ${{ needs.plan.outputs.publish != 'true' && '--snapshot' || '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BB_SNAPSHOT_VERSION: ${{ needs.plan.outputs.version }}
-          # Signs and notarizes the Mac programs in the archives, when
-          # these are set: see "notarize" in .goreleaser.yaml.
           MACOS_APP_CERT_P12: ${{ secrets.MACOS_APP_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-      - name: Recovery discs
+      - name: Gather the programs
+        run: |
+          for arch in amd64 arm64; do
+            mkdir -p programs/$arch
+            for prog in bb-server bb bb-agent; do
+              found="$(find dist -type f -name "$prog" -path "*/${prog}_linux_${arch}*")"
+              test "$(echo "$found" | grep -c .)" = 1 || { echo "::error::expected one $prog for $arch, found: $found"; exit 1; }
+              cp "$found" programs/$arch/
+            done
+          done
+          file programs/*/*
+          programs/amd64/bb-server version
+          test "$(programs/amd64/bb-server version | cut -d' ' -f2)" = "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-packages
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prebuilt-programs
+          path: programs
+          if-no-files-found: error
+          retention-days: 7
+
+  recovery:
+    name: Recovery discs
+    needs: plan
+    # The Ubuntu that the recovery disc is built and tested on in CI: the
+    # disc takes its kernel from the system it is built on, and a newer
+    # Ubuntu packages the kernel differently.
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            packaging/recovery/build.py
+      - name: Build the discs
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xorriso mtools grub-pc-bin grub-common \
             grub-efi-amd64-signed shim-signed kmod zstd busybox-static cpio file
-          out="$RUNNER_TEMP/recovery"
           flags="-s -w -X github.com/ajthom90/better-backup/internal/server.Version=$VERSION -X github.com/ajthom90/better-backup/internal/agent.Version=$VERSION"
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$flags" -o "$out/bb-agent" ./cmd/bb-agent
-          python3 packaging/recovery/build.py --agent "$out/bb-agent" --out "$out/better-backup-recovery.iso" --firmware --version "$VERSION"
-          # And the disc for ARM64 machines.
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$flags" -o "$out/arm64/bb-agent" ./cmd/bb-agent
-          python3 packaging/recovery/build.py --arch arm64 --agent "$out/arm64/bb-agent" --out "$out/better-backup-recovery-arm64.iso" --firmware --version "$VERSION"
-      - name: Fetch the installers and the notes
+          mkdir recovery
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$flags" -o "$RUNNER_TEMP/$arch/bb-agent" ./cmd/bb-agent
+          done
+          python3 packaging/recovery/build.py --agent "$RUNNER_TEMP/amd64/bb-agent" --out recovery/recovery.iso --firmware --version "$VERSION"
+          python3 packaging/recovery/build.py --arch arm64 --agent "$RUNNER_TEMP/arm64/bb-agent" --out recovery/recovery-arm64.iso --firmware --version "$VERSION"
+          ls -l recovery
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prebuilt-recovery
+          path: recovery
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    # Everything above is built side by side. This job puts the Linux
+    # programs, the recovery discs and the agent installers into the
+    # images (nothing is compiled again: see the Dockerfile's "programs"
+    # stage), tries the server image, pushes, and last of all publishes
+    # the GitHub release, with everything attached.
+    name: Images and release
+    needs: [plan, test, macos, msi, packages, recovery]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - name: Fetch the installers, the packages and the notes
         uses: actions/download-artifact@v8
         with:
           pattern: release-*
           merge-multiple: true
           path: installers
+      - name: Fetch the programs and the recovery discs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: prebuilt-*
+          path: prebuilt
       - name: Gather the files of the release
         run: |
+          # An artifact does not keep which files are programs.
+          chmod 755 prebuilt/prebuilt-programs/*/*
+          file prebuilt/prebuilt-programs/amd64/bb-server | grep -q x86-64
+          file prebuilt/prebuilt-programs/arm64/bb-server | grep -q aarch64
           mkdir files
-          cp dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm installers/*.msi installers/*.pkg \
-            "$RUNNER_TEMP/recovery/better-backup-recovery.iso" "$RUNNER_TEMP/recovery/better-backup-recovery-arm64.iso" files/
+          cp installers/*.tar.gz installers/*.zip installers/*.deb installers/*.rpm installers/*.msi installers/*.pkg files/
+          cp prebuilt/prebuilt-recovery/recovery.iso files/better-backup-recovery.iso
+          cp prebuilt/prebuilt-recovery/recovery-arm64.iso files/better-backup-recovery-arm64.iso
           (cd files && sha256sum -- * > SHA256SUMS)
           ls -l files
-          # Every file says the version, and every system has its
-          # installers: a release with a hole in it is not published.
           for f in server_${VERSION}_windows_amd64.msi server_${VERSION}_windows_arm64.msi agent_${VERSION}_windows_amd64.msi agent_${VERSION}_windows_arm64.msi \
                    server_${VERSION}_darwin_universal.pkg agent_${VERSION}_darwin_universal.pkg \
                    server_${VERSION}_linux_amd64.deb server_${VERSION}_linux_arm64.deb agent_${VERSION}_linux_amd64.deb agent_${VERSION}_linux_arm64.deb \
@@ -276,11 +371,9 @@ jobs:
                    server_${VERSION}_linux_amd64.tar.gz agent_${VERSION}_darwin_arm64.tar.gz agent_${VERSION}_windows_amd64.zip; do
             test -f "files/better-backup-$f" || { echo "::error::better-backup-$f is missing"; exit 1; }
           done
-          server="$(find dist -type f -name bb-server -path '*linux_amd64*' | head -1)"
-          "$server" version
-          test "$("$server" version | cut -d' ' -f2)" = "$VERSION"
-          # The agent installers go into the server image, for its web
-          # UI to hand out and for agents to update from.
+          test "$(prebuilt/prebuilt-programs/amd64/bb-server version | cut -d' ' -f2)" = "$VERSION"
+          # The images carry the agent installers, for the web UI to hand
+          # out and for agents to update from.
           cp files/better-backup-agent_*.msi files/better-backup-agent_*.pkg files/better-backup-agent_*.deb files/better-backup-agent_*.rpm packaging/installers/
       - name: Image tags
         id: tags
@@ -293,21 +386,52 @@ jobs:
             echo "${{ needs.plan.outputs.tags }}" | tr , '\n' | sed "s#^#ghcr.io/${GITHUB_REPOSITORY}-agent:#"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
+        if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Server image, to try first
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: server
+          platforms: linux/amd64
+          load: true
+          build-args: VERSION=${{ env.VERSION }}
+          build-contexts: |
+            programs=prebuilt/prebuilt-programs
+            recovery=prebuilt/prebuilt-recovery
+          tags: better-backup:try
+      - name: Try the server image
+        run: |
+          test "$(docker run --rm better-backup:try version | cut -d' ' -f2)" = "$VERSION"
+          docker run -d --name bb better-backup:try
+          docker export bb | tar -tf - > "$RUNNER_TEMP/files.txt"
+          grep -E '^usr/(share/better-backup|local/bin)/.' "$RUNNER_TEMP/files.txt"
+          grep -qx usr/share/better-backup/recovery.iso "$RUNNER_TEMP/files.txt"
+          grep -qx usr/share/better-backup/recovery-arm64.iso "$RUNNER_TEMP/files.txt"
+          # Two each of .msi, .deb and .rpm, and one .pkg.
+          test "$(grep -c '^usr/local/bin/installers/better-backup-agent_' "$RUNNER_TEMP/files.txt")" = 7
+          for i in $(seq 1 30); do
+            if docker exec bb bb status; then exit 0; fi
+            sleep 1
+          done
+          docker logs bb
+          exit 1
       - name: Server image
         uses: docker/build-push-action@v7
         with:
           context: .
           target: server
           platforms: linux/amd64,linux/arm64
-          push: ${{ needs.plan.outputs.publish == 'true' }}
-          build-args: VERSION=${{ needs.plan.outputs.version }}
+          push: ${{ env.PUBLISH == 'true' }}
+          build-args: VERSION=${{ env.VERSION }}
+          build-contexts: |
+            programs=prebuilt/prebuilt-programs
+            recovery=prebuilt/prebuilt-recovery
           tags: ${{ steps.tags.outputs.server }}
       - name: Agent image
         uses: docker/build-push-action@v7
@@ -315,8 +439,10 @@ jobs:
           context: .
           target: agent
           platforms: linux/amd64,linux/arm64
-          push: ${{ needs.plan.outputs.publish == 'true' }}
-          build-args: VERSION=${{ needs.plan.outputs.version }}
+          push: ${{ env.PUBLISH == 'true' }}
+          build-args: VERSION=${{ env.VERSION }}
+          build-contexts: |
+            programs=prebuilt/prebuilt-programs
           tags: ${{ steps.tags.outputs.agent }}
       - name: Keep the files of a dry run
         if: needs.plan.outputs.publish != 'true'
