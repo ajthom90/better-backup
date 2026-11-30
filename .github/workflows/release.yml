@@ -82,7 +82,7 @@ jobs:
             # Writes CHANGELOG.md and removes the entries it took; refuses
             # a version that is not one, or that was released before.
             version="$(tool prepare "$version")"
-            newest_before="$(git tag --list 'v[0-9]*' | sed 's/^v//' | grep -v -- - | sort -V | tail -1)"
+            newest_before="$(git tag --list 'v[0-9]*' | sed 's/^v//' | { grep -v -- - || true; } | sort -V | tail -1)"
             if [ -n "$newest_before" ] && [ "$(printf '%s\n%s\n' "$newest_before" "${version%%-*}" | sort -V | tail -1)" != "${version%%-*}" ]; then
               echo "::error::Version $version would be older than $newest_before, which is released. Fixes for an older line are tagged by hand on a branch; see docs/versioning.md."
               exit 1
@@ -206,7 +206,10 @@ jobs:
     # version. Then the GitHub release, with everything attached.
     name: Build and publish
     needs: [plan, macos, msi]
-    runs-on: ubuntu-latest
+    # The Ubuntu that the recovery disc is built and tested on in CI: the
+    # disc takes its kernel from the system it is built on, and a newer
+    # Ubuntu packages the kernel differently.
+    runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}

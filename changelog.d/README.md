@@ -25,7 +25,7 @@ from them ("after updating, ...").
     Alerts can go to an ntfy topic, set under Alerts and reports.
 
 A change nobody would notice (tests, refactoring, CI) needs no entry: give
-the pull request the label `no-changelog` instead.
+the pull request the label `no-changelog` instead; if the check already failed, run it again after adding the label.
 
 `go run ./internal/tools/release check` checks the files; `go run ./internal/tools/release
 notes` prints the notes as they stand.
